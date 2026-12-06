@@ -1,6 +1,5 @@
-import { db } from "@/lib/db";
-import { error } from "console";
 import { NextRequest, NextResponse } from "next/server";
+import { generateWithOllama, OllamaUnavailableError } from "@/lib/ollama";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -29,32 +28,23 @@ Always provide clear, practical answers. Use proper code formatting when showing
     .join("\n\n");
 
   try {
-    const response = await fetch("http://localhost:11434/api/generate", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+    const text = await generateWithOllama({
+      model: "codellama:latest",
+      prompt,
+      stream: false,
+      options: {
+        temperature: 0.7, // Controls randomness (0-1)
+        max_tokens: 1000, // Maximum response length
+        top_p: 0.9, // controls diversity
       },
-      body: JSON.stringify({
-        model: "codellama:latest",
-        prompt: prompt,
-        stream: false,
-        options: {
-          temperature: 0.7, // Controls randomness (0-1)
-          max_tokens: 1000, // Maximum response length
-          top_p: 0.9, // controls diversity
-        },
-      }),
     });
 
-    const data = await response.json();
-
-    if (!data.response) {
-      throw new Error("No response from AI model");
-    }
-
-    return data.response.trim();
+    return text.trim();
   } catch (error) {
     console.error("AI generation error:", error);
+    if (error instanceof OllamaUnavailableError) {
+      throw error;
+    }
     throw new Error("Failed to generate AI response");
   }
 }
@@ -106,6 +96,18 @@ export async function POST(req: NextRequest) {
 
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
+
+    if (error instanceof OllamaUnavailableError) {
+      return NextResponse.json(
+        {
+          error: "AI service unavailable",
+          details: errorMessage,
+          unavailable: true,
+          timestamp: new Date().toISOString(),
+        },
+        { status: 503 }
+      );
+    }
 
     return NextResponse.json(
       {
