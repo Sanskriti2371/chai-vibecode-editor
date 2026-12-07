@@ -36,8 +36,8 @@ model User {
 }
 
 model Account {
-  id                String  @id @default(cuid()) @map("_id")
-  userId            String  @map("user_id")
+  id                String  @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String
   type              String
   provider          String
   providerAccountId String
