@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback, forwardRef, useImperativeHandle } from "react";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { SearchAddon } from "@xterm/addon-search";
+import type { Terminal } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -272,8 +271,18 @@ TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({
     }
   }, [executeCommand, writePrompt]);
 
-  const initializeTerminal = useCallback(() => {
+  const initializeTerminal = useCallback(async (isDisposed: () => boolean) => {
     if (!terminalRef.current || term.current) return;
+
+    const [{ Terminal }, { FitAddon }, { WebLinksAddon }, { SearchAddon }] =
+      await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+        import("@xterm/addon-web-links"),
+        import("@xterm/addon-search"),
+      ]);
+
+    if (isDisposed() || !terminalRef.current || term.current) return;
 
     const terminal = new Terminal({
       cursorBlink: true,
@@ -384,7 +393,8 @@ TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({
   }, []);
 
   useEffect(() => {
-    initializeTerminal();
+    let disposed = false;
+    void initializeTerminal(() => disposed);
 
     // Handle resize
     const resizeObserver = new ResizeObserver(() => {
@@ -400,6 +410,7 @@ TerminalComponent = forwardRef<TerminalRef, TerminalProps>(({
     }
 
     return () => {
+      disposed = true;
       resizeObserver.disconnect();
       if (currentProcess.current) {
         currentProcess.current.kill();
