@@ -14,12 +14,22 @@ export class OllamaUnavailableError extends Error {
  * only in non-production environments.
  */
 export function getOllamaBaseUrl(): string | null {
+  const isProduction =
+    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
   const configured = process.env.OLLAMA_URL?.trim();
+
   if (configured) {
-    return configured.replace(/\/+$/, "");
+    const normalized = configured.replace(/\/+$/, "");
+    if (
+      isProduction &&
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(normalized)
+    ) {
+      return null;
+    }
+    return normalized;
   }
 
-  if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
+  if (!isProduction) {
     return DEFAULT_LOCAL_OLLAMA_URL;
   }
 

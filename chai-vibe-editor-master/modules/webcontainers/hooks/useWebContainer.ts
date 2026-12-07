@@ -15,6 +15,27 @@ interface UseWebContaierReturn {
   destory: () => void;
 }
 
+let sharedWebContainer: WebContainer | null = null;
+let sharedBootPromise: Promise<WebContainer> | null = null;
+
+async function getOrBootWebContainer(): Promise<WebContainer> {
+  if (sharedWebContainer) {
+    return sharedWebContainer;
+  }
+  if (!sharedBootPromise) {
+    sharedBootPromise = WebContainer.boot({ coep: "credentialless" })
+      .then((instance) => {
+        sharedWebContainer = instance;
+        return instance;
+      })
+      .catch((err) => {
+        sharedBootPromise = null;
+        throw err;
+      });
+  }
+  return sharedBootPromise;
+}
+
 export const useWebContainer = ({
   templateData,
 }: UseWebContainerProps): UseWebContaierReturn => {
@@ -28,7 +49,7 @@ export const useWebContainer = ({
 
     async function initializeWebContainer() {
       try {
-        const webcontainerInstance = await WebContainer.boot();
+        const webcontainerInstance = await getOrBootWebContainer();
 
         if (!mounted) return;
 
@@ -51,9 +72,6 @@ export const useWebContainer = ({
 
     return () => {
       mounted = false;
-      if (instance) {
-        instance.teardown();
-      }
     };
   }, []);
 
@@ -85,6 +103,8 @@ export const useWebContainer = ({
   const destory = useCallback(()=>{
     if(instance){
         instance.teardown()
+        sharedWebContainer = null;
+        sharedBootPromise = null;
         setInstance(null);
         setServerUrl(null)
     }
