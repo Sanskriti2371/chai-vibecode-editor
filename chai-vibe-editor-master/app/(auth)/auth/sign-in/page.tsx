@@ -5,7 +5,14 @@ import React from 'react'
 const Page = () => {
   return (
     <>
-    <Image src={"/login.svg"} alt='Login-Image' height={300}  width={300} className='m-6 object-cover'/>
+    <Image
+      src={"/login.svg"}
+      alt="Login-Image"
+      width={180}
+      height={321}
+      className="mb-6 h-52 sm:h-64 w-auto object-contain"
+      priority
+    />
     <SignInFormClient/>
     </>
   )
