@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateWithOllama, OllamaUnavailableError } from "@/lib/ollama";
+import { generateWithAI, OllamaUnavailableError } from "@/lib/ollama";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -28,7 +28,7 @@ Always provide clear, practical answers. Use proper code formatting when showing
     .join("\n\n");
 
   try {
-    const text = await generateWithOllama({
+    const text = await generateWithAI({
       model: "codellama:latest",
       prompt,
       stream: false,

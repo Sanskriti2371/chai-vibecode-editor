@@ -1,7 +1,8 @@
 const DEFAULT_LOCAL_OLLAMA_URL = "http://localhost:11434";
-const OLLAMA_TIMEOUT_MS = 30_000;
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const AI_TIMEOUT_MS = 30_000;
 
-/** Error raised when the configured Ollama endpoint is missing or unreachable. */
+/** Error raised when the configured AI provider is missing or unreachable. */
 export class OllamaUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -9,13 +10,18 @@ export class OllamaUnavailableError extends Error {
   }
 }
 
+export type AIProvider = "gemini" | "ollama";
+
+function isProductionEnvironment(): boolean {
+  return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+}
+
 /**
  * Resolves the Ollama base URL from `OLLAMA_URL`, falling back to localhost
  * only in non-production environments.
  */
 export function getOllamaBaseUrl(): string | null {
-  const isProduction =
-    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  const isProduction = isProductionEnvironment();
   const configured = process.env.OLLAMA_URL?.trim();
 
   if (configured) {
@@ -36,6 +42,34 @@ export function getOllamaBaseUrl(): string | null {
   return null;
 }
 
+/**
+ * Selects the AI provider:
+ * - Production (or Vercel): Gemini when `GEMINI_API_KEY` is configured, else remote `OLLAMA_URL`.
+ * - Local development: Ollama by default (`codellama:latest`), unless `AI_PROVIDER=gemini` with `GEMINI_API_KEY`.
+ */
+export function resolveAIProvider(): AIProvider {
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const requestedProvider = process.env.AI_PROVIDER?.trim().toLowerCase();
+
+  if (isProductionEnvironment()) {
+    if (hasGeminiKey) {
+      return "gemini";
+    }
+    if (getOllamaBaseUrl()) {
+      return "ollama";
+    }
+    throw new OllamaUnavailableError(
+      "AI service is not configured: set GEMINI_API_KEY or a remote OLLAMA_URL"
+    );
+  }
+
+  if (requestedProvider === "gemini" && hasGeminiKey) {
+    return "gemini";
+  }
+
+  return "ollama";
+}
+
 export interface OllamaGeneratePayload {
   model: string;
   prompt: string;
@@ -47,11 +81,100 @@ export interface OllamaGeneratePayload {
   };
 }
 
-/**
- * Calls the Ollama `/api/generate` endpoint and returns the generated response text.
- * Throws `OllamaUnavailableError` when the endpoint is unconfigured or unreachable.
- */
-export async function generateWithOllama(
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+}
+
+async function postJson<T>(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  serviceName: string
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Network error";
+    throw new OllamaUnavailableError(
+      `Unable to reach ${serviceName} service: ${reason}`
+    );
+  }
+
+  if (!response.ok) {
+    throw new OllamaUnavailableError(
+      `${serviceName} service error: ${response.status} ${response.statusText}`.trim()
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+async function generateWithGemini(
+  payload: OllamaGeneratePayload
+): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new OllamaUnavailableError(
+      "GEMINI_API_KEY is not configured in this environment"
+    );
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const generationConfig: Record<string, number> = {};
+  if (payload.options?.temperature !== undefined) {
+    generationConfig.temperature = payload.options.temperature;
+  }
+  if (payload.options?.max_tokens !== undefined) {
+    generationConfig.maxOutputTokens = payload.options.max_tokens;
+  }
+  if (payload.options?.top_p !== undefined) {
+    generationConfig.topP = payload.options.top_p;
+  }
+
+  const data = await postJson<GeminiGenerateResponse>(
+    endpoint,
+    { "x-goog-api-key": apiKey },
+    {
+      contents: [
+        {
+          parts: [{ text: payload.prompt }],
+        },
+      ],
+      ...(Object.keys(generationConfig).length > 0 && { generationConfig }),
+    },
+    "Gemini"
+  );
+
+  const text = data.candidates?.[0]?.content?.parts
+    ?.map((part) => part.text ?? "")
+    .join("")
+    .trim();
+
+  if (!text) {
+    throw new Error("No response from AI model");
+  }
+
+  return text;
+}
+
+async function generateWithLocalOrRemoteOllama(
   payload: OllamaGeneratePayload
 ): Promise<string> {
   const baseUrl = getOllamaBaseUrl();
@@ -61,36 +184,42 @@ export async function generateWithOllama(
     );
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/generate`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        stream: false,
-        ...payload,
-      }),
-      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "Network error";
-    throw new OllamaUnavailableError(
-      `Unable to reach Ollama service: ${reason}`
-    );
-  }
+  const data = await postJson<{ response?: unknown }>(
+    `${baseUrl}/api/generate`,
+    {},
+    {
+      stream: false,
+      ...payload,
+    },
+    "Ollama"
+  );
 
-  if (!response.ok) {
-    throw new OllamaUnavailableError(
-      `Ollama service error: ${response.status} ${response.statusText}`.trim()
-    );
-  }
-
-  const data = (await response.json()) as { response?: unknown };
   if (typeof data?.response !== "string" || !data.response) {
     throw new Error("No response from AI model");
   }
 
   return data.response;
+}
+
+/**
+ * Generates AI text using Gemini in production (when `GEMINI_API_KEY` is set)
+ * or Ollama in local development by default.
+ */
+export async function generateWithAI(
+  payload: OllamaGeneratePayload
+): Promise<string> {
+  const provider = resolveAIProvider();
+  if (provider === "gemini") {
+    return generateWithGemini(payload);
+  }
+  return generateWithLocalOrRemoteOllama(payload);
+}
+
+/**
+ * Backwards-compatible alias for `generateWithAI`.
+ */
+export async function generateWithOllama(
+  payload: OllamaGeneratePayload
+): Promise<string> {
+  return generateWithAI(payload);
 }

@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { generateWithOllama } from "@/lib/ollama";
+import { generateWithAI } from "@/lib/ollama";
 
 
 interface CodeSuggestionRequest {
@@ -141,7 +141,7 @@ Generate suggestion:`;
 
 async function generateSuggestion(prompt: string): Promise<string> {
   try {
-    let suggestion = await generateWithOllama({
+    let suggestion = await generateWithAI({
       model: "codellama:latest",
       prompt,
       stream: false,
